@@ -4,7 +4,8 @@ from app.schemas.review import (
     FindingCategory,
     Severity,
     ReviewRequest,
-    ReviewResult
+    ReviewResult,
+    ChangedFile
 )
 
 
@@ -23,15 +24,37 @@ def test_create_finding():
     assert finding.severity == Severity.HIGH
 
 
+def test_create_changed_file():
+    changed_file = ChangedFile(
+        filename="calculator.py",
+        status="modified",
+        patch="@@ -1,3 +1,4 @@\n+result = a / b",
+        additions=1,
+        deletions=0
+    )
+
+    assert changed_file.filename == "calculator.py"
+    assert changed_file.status == "modified"
+
+
 def test_create_review_request():
+    changed_file = ChangedFile(
+        filename="calculator.py",
+        status="modified",
+        patch="@@ -1,3 +1,4 @@\n+result = a / b",
+        additions=1,
+        deletions=0
+    )
+
     request = ReviewRequest(
         repository="my-project",
         pull_request_number=12,
-        files=["calculator.py"]
+        files=[changed_file]
     )
 
     assert request.repository == "my-project"
     assert request.pull_request_number == 12
+    assert request.files[0].filename == "calculator.py"
 
 
 def test_create_review_result():

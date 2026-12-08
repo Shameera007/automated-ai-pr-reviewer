@@ -29,10 +29,18 @@ class Finding(BaseModel):
     suggestion: Optional[str] = None
 
 
+class ChangedFile(BaseModel):
+    filename: str
+    status: str
+    patch: Optional[str] = None
+    additions: int = Field(default=0, ge=0)
+    deletions: int = Field(default=0, ge=0)
+
+
 class ReviewRequest(BaseModel):
     repository: str
     pull_request_number: int
-    files: List[str]
+    files: List[ChangedFile]
 
 
 class ReviewResult(BaseModel):
