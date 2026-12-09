@@ -1,6 +1,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -10,7 +11,6 @@ from app.schemas.review import ReviewRequest, ReviewResult
 from app.services.diff_processor import process_diff_files
 
 
-# Load environment variables
 load_dotenv()
 
 
@@ -48,6 +48,51 @@ def _load_review_prompt():
         raise AIReviewError(
             "The code review prompt file was not found."
         ) from error
+
+
+def _get_added_line_numbers(patch):
+    """
+    Extract the new-file line numbers added in a unified diff.
+
+    Only added lines are considered valid locations
+    for inline review findings.
+    """
+
+    added_lines = set()
+    current_new_line = None
+
+    if not patch:
+        return added_lines
+
+    for line in patch.splitlines():
+
+        # Find the beginning of a diff hunk
+        match = re.match(
+            r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@",
+            line
+        )
+
+        if match:
+            current_new_line = int(match.group(1))
+            continue
+
+        if current_new_line is None:
+            continue
+
+        # Added line
+        if line.startswith("+") and not line.startswith("+++"):
+            added_lines.add(current_new_line)
+            current_new_line += 1
+
+        # Context line
+        elif line.startswith(" "):
+            current_new_line += 1
+
+        # Deleted lines do not increment the new-file line number
+        elif line.startswith("-") and not line.startswith("---"):
+            continue
+
+    return added_lines
 
 
 def _build_user_message(request, processed_files):
@@ -148,23 +193,31 @@ def review_code(request: ReviewRequest) -> ReviewResult:
                 "The AI model did not return a valid structured review."
             )
 
-        # Step 8: Validate findings
-        allowed_files = {
-            changed_file.filename
+        # Step 8: Collect valid changed lines for each file
+        valid_lines_by_file = {
+            changed_file.filename: _get_added_line_numbers(
+                changed_file.patch
+            )
             for changed_file in processed_files
         }
 
+        # Step 9: Validate findings
         valid_findings = []
         seen_findings = set()
 
         for finding in ai_result.findings:
 
-            if finding.file_path not in allowed_files:
+            # Reject files not included in the PR
+            if finding.file_path not in valid_lines_by_file:
                 continue
 
-            if finding.line_number < 1:
+            # Reject non-positive or unchanged line numbers
+            valid_lines = valid_lines_by_file[finding.file_path]
+
+            if finding.line_number not in valid_lines:
                 continue
 
+            # Remove duplicate findings
             finding_key = (
                 finding.category,
                 finding.severity,
@@ -179,14 +232,14 @@ def review_code(request: ReviewRequest) -> ReviewResult:
             seen_findings.add(finding_key)
             valid_findings.append(finding)
 
-        # Step 9: Build final result
+        # Step 10: Build final result
         summary = ai_result.summary
 
         if len(valid_findings) < len(ai_result.findings):
             summary += (
                 " Some findings were excluded because they "
                 "were duplicated or referenced invalid files "
-                "or line numbers."
+                "or lines outside the changed code."
             )
 
         return ReviewResult(
